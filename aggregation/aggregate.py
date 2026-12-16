@@ -1,10 +1,8 @@
 import pandas as pd
 import psycopg2
 import psycopg2.extras
-import os
-from dotenv import load_dotenv
+from config.settings import load_database_settings
 
-load_dotenv()
 
 class SectorAggregator:
     def __init__(self, host, database, user, password, port="5432"):
@@ -95,12 +93,13 @@ class SectorAggregator:
 
 
 def main():
+    settings = load_database_settings()
     aggregator = SectorAggregator(
-        host = os.getenv("DB_HOST"),
-        database = os.getenv("DB_NAME"),
-        user = os.getenv("DB_USER"),
-        password = os.getenv("DB_PASSWORD"),
-        port = os.getenv("DB_PORT", "5432"),
+        host = settings.host,
+        database = settings.name,
+        user = settings.user,
+        password = settings.password,
+        port = settings.port,
     )
 
     try:
