@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
@@ -19,7 +19,7 @@ class DatabaseSettings:
     host: str
     name: str
     user: str
-    password: str
+    password: str = field(repr=False)
     port: int
 
 def load_database_settings() -> DatabaseSettings:
