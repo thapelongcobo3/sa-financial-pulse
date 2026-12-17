@@ -2,10 +2,8 @@ import pandas as pd
 from pathlib import Path
 import psycopg2
 import psycopg2.extras
-import os
-from dotenv import load_dotenv
+from config.settings import load_database_settings
 
-load_dotenv()
 
 
 class PriceLoader:
@@ -136,12 +134,13 @@ class PriceLoader:
 
 
 def main():
+    settings = load_database_settings()
     loader = PriceLoader(
-            host = os.getenv("DB_HOST"),
-            database = os.getenv("DB_NAME"),
-            user = os.getenv("DB_USER"),
-            password = os.getenv("DB_PASSWORD"),
-            port = os.getenv("DB_PORT", "5432"),
+            host = settings.host,
+            database = settings.name,
+            user = settings.user,
+            password = settings.password,
+            port = settings.port,
         )
 
     try:
