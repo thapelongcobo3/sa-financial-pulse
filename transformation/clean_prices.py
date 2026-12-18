@@ -1,6 +1,11 @@
 import pandas as pd
 from pathlib import Path
 from config.companies import companies
+import logging
+import sys
+from config.logging_setup import setup_logging
+
+logger = logging.getLogger("pipeline.clean")
 
 
 class PriceTransformer:
@@ -16,8 +21,7 @@ class PriceTransformer:
 
         # Check if they exist
         if not csv_files:
-            print("No CSV files found.")
-            return None, None
+            raise FileNotFoundError(f"No raw CSV files found in {self.raw_dir}")
         else:
             # Get the newest file
             latest_file = max(csv_files, key=lambda f: f.stat().st_mtime)
@@ -32,34 +36,33 @@ class PriceTransformer:
                 date_stamp = "processed"
         
         try:
-            print(f"Reading {latest_file}...")
+            logger.info("Reading %s...", latest_file)
             return pd.read_csv(latest_file), date_stamp
         except Exception as e:
-            print(f"Failed to read {latest_file}: {e}")
-            return None, None
+            raise RuntimeError(f"Failed to read {latest_file}") from e
         
     def transform(self, df):
         # Enrich price data with company metadata
         try:
-            print(f"Merging company meta-data to prices-data...")
+            logger.info("Merging company meta-data to prices-data...")
             df = df.merge(self.companies, on="ticker", how="left")
 
         except Exception as e:
-            print(f"Failed to merge company meta-data to prices data: {e}")
-            return None
+            raise RuntimeError("Failed to merge company meta-data to prices data") from e
         
         try:
             # Make sure data tickers from company list and price csv still match
             unmapped_rows = df[df["company_name"].isna()]
             if not unmapped_rows.empty:
                 unmapped_tickers = unmapped_rows["ticker"].unique()
-                print(f"Join failure! The following tickers were not found: {unmapped_tickers}")
-                print("Dropping problem rows...")
+                logger.warning(
+                    "Join failure! The following tickers were not found: %s. Dropping problem rows...",
+                    unmapped_tickers,
+                )
                 df = df.dropna(subset=["company_name", "sector"])
 
             if df.empty:
-                print("Post-join validation resulted in an empty DataFrame.")
-                return None
+                raise ValueError("Post-join validation resulted in an empty DataFrame")
 
             
 
@@ -71,12 +74,14 @@ class PriceTransformer:
             critical_fields = ["Open", "High", "Low", "Close", "Volume", "ticker"]
             missing_data_rows = df[df[critical_fields].isna().any(axis=1)]
             if not missing_data_rows.empty:
-                print(f"Detected {len(missing_data_rows)} partial or corrupted pricing rows in raw dataset.\nDropping records...")
+                logger.warning(
+                    "Detected %s partial or corrupted pricing rows in raw dataset. Dropping records...",
+                    len(missing_data_rows),
+                )
                 df = df.dropna(subset=critical_fields)
 
             if df.empty:
-                print("Post-field validation resulted in an empty DataFrame.")
-                return None
+                raise ValueError("Post-field validation resulted in an empty DataFrame")
 
 
             # Rename columns to match analytics.company_daily
@@ -100,7 +105,7 @@ class PriceTransformer:
 
 
             # Calculate daily returns and moving averages
-            print("Computing financial indicators...")
+            logger.info("Computing financial indicators...")
 
             # Daily Percentage Price Returns
             df["daily_return_pct"] = df.groupby("ticker")["close_rands"].pct_change() * 100
@@ -125,8 +130,7 @@ class PriceTransformer:
             return df[target_columns]
         
         except Exception as e:
-            print(f"Transformation failed: {e}")
-            return None
+            raise RuntimeError("Transformation failed") from e
         
     def save_to_clean(self, df, date_stamp):
         try:
@@ -138,39 +142,31 @@ class PriceTransformer:
             path = self.clean_dir /filename
 
             df.to_csv(path, index=False)
-            print(f"\nSaved {len(df)} rows to {path}")
+            logger.info("Save %d rows to %s", len(df), path)
         
         except Exception as e:
-            print(f"Save failed: {e}")
+            raise RuntimeError("Saved failed") from e
 
 
-def main():
-    # Instantiate PriceTransformer
-    transformer = PriceTransformer(
-        companies = companies,
-        raw_dir = "data/raw",
-        clean_dir = "data/clean"
-    )
-    
-    # Get raw data
-    raw_df, execution_date = transformer.read_raw_csv()
-
-    if raw_df is None:
-        print("Transformation process unsuccessful.")
-        return
-    
-    # Clean the data
-    cleaned_dataframe = transformer.transform(raw_df)
-
-    if cleaned_dataframe is not None and not cleaned_dataframe.empty:
-        transformer.save_to_clean(cleaned_dataframe, execution_date)
-        print("Transformation process successful.")
-    else:
-        print("Transformation process unsuccessful.")
-
+def main() -> int:
+    setup_logging()
+    try:
+        transformer = PriceTransformer(
+            companies=companies, raw_dir="data/raw", clean_dir="data/clean"
+        )
+        raw_df, execution_date = transformer.read_raw_csv() # must raise if no file
+        cleaned = transformer.transform(raw_df) # must raise on failure
+        if cleaned.empty:
+            raise RuntimeError("Transformation produced no rows")
+        transformer.save_to_clean(cleaned, execution_date)
+        logger.info("Clean complete: %d rows for %s", len(cleaned), execution_date)
+        return 0
+    except Exception:
+        logger.exception("Clean stage failed")
+        return 1
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 
 
 

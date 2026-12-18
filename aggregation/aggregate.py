@@ -2,6 +2,11 @@ import pandas as pd
 import psycopg2
 import psycopg2.extras
 from config.settings import load_database_settings
+import logging
+import sys
+from config.logging_setup import setup_logging
+
+logger = logging.getLogger("pipeline.aggregate")
 
 
 class SectorAggregator:
@@ -20,28 +25,25 @@ class SectorAggregator:
         try:
             self.conn = psycopg2.connect(**self.db_config)
             self.cursor = self.conn.cursor()
-            print("Successfully connected to the database.")
+            logger.info("Successfully connected to the database.")
             return True
         except Exception as e:
-            print(f"Database Error: {e}")
-            return False
+            raise RuntimeError("Database connection failed") from e
     
     def read_company_data(self):
         # Read daily company metrics from the analytics layer.
         base_query = "SELECT * FROM analytics.company_daily;"
         try:
-            print("Extracting data from analytics.company_daily...")
+            logger.info("Extracting data from analytics.company_daily...")
             return pd.read_sql(base_query, self.conn)
         except Exception as e:
-            print(f"Failed to extract company data: {e}")
-            return None
+            raise RuntimeError("Failed to extract company data") from e
         
     def aggregate_sector_data(self, df):
         if df is None or df.empty:
-            print("No data available to aggregate.")
-            return None
+            raise ValueError("No data available to aggregate")
         
-        print("Calculating sector-level aggregations...")
+        logger.info("Calculating sector-level aggregations...")
 
         # Group by sector and date
         grouped = df.groupby(["sector", "trade_date"])
@@ -57,8 +59,7 @@ class SectorAggregator:
 
     def load_sector_data(self, df, table_name: str, conflict_columns: list = None):
         if df is None or df.empty:
-            print(f"No data to load for {table_name}.")
-            return
+            raise ValueError(f"No data to load for {table_name}")
         
         columns = ", ".join(df.columns)
         placeholders = ", ".join(["%s"] * len(df.columns))
@@ -74,62 +75,59 @@ class SectorAggregator:
         ]
 
         try:
-            print(f"Loading {len(df)} rows into '{table_name}'...")
+            logger.info("Loading %s rows into '%s'...", len(df), table_name)
             psycopg2.extras.execute_batch(
                 self.cursor, insert_query, data_tuples, page_size = 1000
             )
             self.conn.commit()
-            print(f"Database transaction successfully commmitted!")
+            logger.info("Database transaction successfully committed!")
         except Exception as e:
             self.conn.rollback()
-            print(f"Failed to insert data into {table_name}: {e}")
+            raise RuntimeError(f"Failed to insert data into {table_name}") from e
 
     def close_connection(self):
+        if self.conn is None:
+            return
         if self.cursor is not None:
             self.cursor.close()
-        if self.conn is not None:
-            self.conn.close()
-        print("Database connection closed.")
+        self.conn.close()
+        logger.info("Database connection closed.")
 
 
-def main():
-    settings = load_database_settings()
-    aggregator = SectorAggregator(
-        host = settings.host,
-        database = settings.name,
-        user = settings.user,
-        password = settings.password,
-        port = settings.port,
-    )
-
+def main() -> int:
+    setup_logging()
+    aggregator = None
     try:
-        # Establish db connection
-        if not aggregator.connect_to_database():
-            print("Database failed to be established.")
-            return
-        
-        # Extract existing data
+        settings = load_database_settings()
+        aggregator = SectorAggregator(
+            host = settings.host,
+            database = settings.name,
+            user = settings.user,
+            password = settings.password,
+            port = settings.port
+        )
+        aggregator.connect_to_database()
         company_df = aggregator.read_company_data()
-
-        # aggregate
+        if company_df.empty:
+            raise RuntimeError("No company data to aggregate")
         sector_df = aggregator.aggregate_sector_data(company_df)
-
-        # Load result
         aggregator.load_sector_data(
             df = sector_df,
             table_name = "analytics.sector_daily",
-            conflict_columns = ["sector", "trade_date"]
+            conflict_columns=["sector", "trade_date"],
         )
-
-    except Exception as e:
-        print(f"Failed to aggregate data: {e}")
-
+        logger.info("Aggregation complete: %d sector rows", len(sector_df))
+        return 0
+    except Exception:
+        logger.exception("Aggregation stage failed")
+        return 1
     finally:
-        aggregator.close_connection()
+        if aggregator is not None:
+            aggregator.close_connection()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 
 
 
