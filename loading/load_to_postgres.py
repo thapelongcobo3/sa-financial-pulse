@@ -3,6 +3,11 @@ from pathlib import Path
 import psycopg2
 import psycopg2.extras
 from config.settings import load_database_settings
+import logging
+import sys
+from config.logging_setup import setup_logging
+
+logger = logging.getLogger("pipeline.load")
 
 
 
@@ -25,15 +30,14 @@ class PriceLoader:
 
         # Check if they exist
         if not csv_files:
-            print("No CSV files found.")
-            return None
+            raise FileNotFoundError(f"No CSV files found in {dir}")
         else:
             # Get the newest file
             latest_file = max(csv_files, key=lambda f: f.stat().st_mtime)
         
         # Read and correct the raw csv file
         try:
-            print(f"Reading {latest_file}...")
+            logger.info("Reading %s...", latest_file)
             df = pd.read_csv(latest_file)
             filename = latest_file.name
 
@@ -72,25 +76,22 @@ class PriceLoader:
                 return df
 
         except Exception as e:
-            print(f"Failed to read {latest_file}: {e}")
-            return None
+            raise RuntimeError(f"Failed to read {latest_file}") from e
 
     def connect_to_database(self):
         try:
             self.conn = psycopg2.connect(**self.db_config)
             self.cursor = self.conn.cursor()
-            print("Successfully connected to the database.")
+            logger.info("Successfully connected to the database.")
             return True
         except Exception as e:
             if self.conn is not None:
                 self.conn.rollback()
-            print(f"Database Error: {e}")
-            return False
+            raise ConnectionError("Could not connect to the database") from e
     
     def load_data(self, df, table_name: str, conflict_columns: list = None):
         if df is None or df.empty:
-            print(f"No data to load for {table_name}.")
-            return
+            raise ValueError(f"No data to load for {table_name}")
 
         columns = ", ".join(df.columns)
         placeholders = ", ".join(["%s"] * len(df.columns))
@@ -104,7 +105,7 @@ class PriceLoader:
             # does nothing if duplication occures
             insert_query += f" ON CONFLICT ({conflict_targets}) DO NOTHING"
 
-        # Convert df rows to pyhton tuples
+        # Convert df rows to python tuples
         data_tuples = [
             tuple(None if pd.isna(v) else v for v in row)
             for row in df.to_numpy()
@@ -112,61 +113,57 @@ class PriceLoader:
 
         try:
             # insert data
-            print(f"Loading {len(df)} rows into '{table_name}'...")
+            logger.info("Loading %s rows into '%s'...", len(df), table_name)
             psycopg2.extras.execute_batch(
             self.cursor, insert_query, data_tuples, page_size = 1000
             )
 
             # Commit changes to db
             self.conn.commit()
-            print("Database transaction successfully committed!")
+            logger.info("Database transaction successfully committed!")
         except Exception as e:
             self.conn.rollback()
-            print(f"Failed to insert data into {table_name}: {e}")
-
+            raise RuntimeError(f"Failed to insert data into {table_name}") from e
 
     def close_connection(self):
+        if self.conn is None:
+            return
         if self.cursor is not None:
             self.cursor.close()
-        if self.conn is not None:
-            self.conn.close()
-        print("Database connection closed.")
+        self.conn.close()
+        logger.info("Database connection closed.")
 
 
-def main():
-    settings = load_database_settings()
-    loader = PriceLoader(
+def main() -> int:
+    setup_logging()
+    loader = None
+    try:
+        settings = load_database_settings()
+        loader = PriceLoader(
             host = settings.host,
             database = settings.name,
             user = settings.user,
             password = settings.password,
-            port = settings.port,
+            port = settings.port
         )
-
-    try:
-        # Run processing methods on CSV files
-        raw_df = loader.read_latest_csv("data/raw")
-        clean_df =  loader.read_latest_csv("data/clean")
-
-        # Connect to database
-        if not loader.connect_to_database():
-            print("Failed to connect to the database.")
-            return
-
-        # Load csv files into database
-        loader.load_data(raw_df, "raw.daily_prices", conflict_columns = ["ticker", "trade_date"])
-        loader.load_data(clean_df, "analytics.company_daily", conflict_columns = ["ticker", "trade_date"])
-
-    except Exception as e:
-        print(f"Data loading failed: {e}")
+        raw_df = loader.read_latest_csv("data/raw") # must raise if none found
+        clean_df = loader.read_latest_csv("data/clean")
+        loader.connect_to_database() # must raise on failure
+        logger.info("Loading %d raw and %d clean rows", len(raw_df), len(clean_df))
+        loader.load_data(raw_df, "raw.daily_prices", conflict_columns=["ticker", "trade_date"])
+        loader.load_data(clean_df, "analytics.company_daily", conflict_columns=["ticker", "trade_date"])
+        logger.info("Load complete")
+        return 0
+    except Exception:
+        logger.exception("Load stage failed")
+        return 1
     finally:
-        # Guaranteed to attempt closure
-        loader.close_connection()
-
+        if loader is not None:
+            loader.close_connection()
 
 
 if __name__ == "__main__":
-        main()
+        sys.exit(main())
         
 
 
