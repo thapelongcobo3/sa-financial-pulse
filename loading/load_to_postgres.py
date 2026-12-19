@@ -6,9 +6,20 @@ from config.settings import load_database_settings
 import logging
 import sys
 from config.logging_setup import setup_logging
+from config.paths import clean_file, raw_file
+from config.run_args import parse_run_date
 
 logger = logging.getLogger("pipeline.load")
 
+
+RAW_COLUMN_MAPPING = {
+    "Date": "trade_date", "Open": "open_cents", "High": "high_cents",
+    "Low": "low_cents", "Close": "close_cents", "Volume": "volume",
+    "Dividends": "dividends", "Stock Splits": "stock_splits", "ticker": "ticker",
+}
+RAW_COLUMNS = [
+    "ticker", "trade_date", "open_cents", "high_cents", "low_cents", "close_cents", "volume", "dividends", "stock_splits"
+]
 
 
 class PriceLoader:
@@ -23,60 +34,21 @@ class PriceLoader:
         self.conn = None
         self.cursor = None
 
-    def read_latest_csv(self, dir):
-
-        # Find all csv files in data/raw
-        csv_files = list(Path(dir).glob("*.csv"))
-
-        # Check if they exist
-        if not csv_files:
-            raise FileNotFoundError(f"No CSV files found in {dir}")
-        else:
-            # Get the newest file
-            latest_file = max(csv_files, key=lambda f: f.stat().st_mtime)
-        
-        # Read and correct the raw csv file
+    def _read_csv(self, path):
+        if not path.exists():
+            raise FileNotFoundError(f"Expected file not found: {path}")
+        logger.info("Reading %s...", path)
         try:
-            logger.info("Reading %s...", latest_file)
-            df = pd.read_csv(latest_file)
-            filename = latest_file.name
-
-            if filename.startswith("prices_"):
-                # Map CSV headers directly to raw.daily_prices table
-                column_mapping = {
-                "Date": "trade_date",
-                "Open": "open_cents",
-                "High": "high_cents",
-                "Low": "low_cents",
-                "Close": "close_cents",
-                "Volume": "volume",
-                "Dividends": "dividends",
-                "Stock Splits": "stock_splits",
-                "ticker": "ticker",
-                }
-
-                # Rename the columns in memory
-                df = df.rename(columns = column_mapping)
-
-                # Correct the column order to match raw.daily_prices
-                corrected_columns = [
-                "ticker",
-                "trade_date",
-                "open_cents",
-                "high_cents",
-                "low_cents",
-                "close_cents",
-                "volume",
-                "dividends",
-                "stock_splits",
-                ]
-
-                return df[corrected_columns]
-            else:
-                return df
-
+            return pd.read_csv(path)
         except Exception as e:
-            raise RuntimeError(f"Failed to read {latest_file}") from e
+            raise RuntimeError(f"Failed to read {path}") from e
+    
+    def read_raw(self, raw_dir, run_date):
+        df = self._read_csv(raw_file(raw_dir, run_date)).rename(columns=RAW_COLUMN_MAPPING)
+        return df[RAW_COLUMNS]
+
+    def read_clean(self, clean_dir, run_date):
+        return self._read_csv(clean_file(clean_dir, run_date))
 
     def connect_to_database(self):
         try:
@@ -134,8 +106,9 @@ class PriceLoader:
         logger.info("Database connection closed.")
 
 
-def main() -> int:
+def main(argv = None) -> int:
     setup_logging()
+    run_date = parse_run_date(argv)
     loader = None
     try:
         settings = load_database_settings()
@@ -146,8 +119,8 @@ def main() -> int:
             password = settings.password,
             port = settings.port
         )
-        raw_df = loader.read_latest_csv("data/raw") # must raise if none found
-        clean_df = loader.read_latest_csv("data/clean")
+        raw_df = loader.read_raw("data/raw", run_date)
+        clean_df = loader.read_clean("data/clean", run_date)
         loader.connect_to_database() # must raise on failure
         logger.info("Loading %d raw and %d clean rows", len(raw_df), len(clean_df))
         loader.load_data(raw_df, "raw.daily_prices", conflict_columns=["ticker", "trade_date"])
