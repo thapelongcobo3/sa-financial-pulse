@@ -4,6 +4,8 @@ from config.companies import companies
 import logging
 import sys
 from config.logging_setup import setup_logging
+from config.paths import clean_file, raw_file
+from config.run_args import parse_run_date
 
 logger = logging.getLogger("pipeline.clean")
 
@@ -14,32 +16,15 @@ class PriceTransformer:
         self.raw_dir = Path(raw_dir)
         self.clean_dir = Path(clean_dir)
 
-    def read_raw_csv(self):
-
-        # Find all csv files in data/raw
-        csv_files = list(self.raw_dir.glob("*.csv"))
-
-        # Check if they exist
-        if not csv_files:
-            raise FileNotFoundError(f"No raw CSV files found in {self.raw_dir}")
-        else:
-            # Get the newest file
-            latest_file = max(csv_files, key=lambda f: f.stat().st_mtime)
-
-            # get the datestamp
-            filename = latest_file.name
-            if filename.startswith("prices_") and filename.endswith(".csv"):
-                date_stamp = (
-                    filename.removeprefix("prices_").removesuffix(".csv")
-                )
-            else:
-                date_stamp = "processed"
-        
+    def read_raw_csv(self, run_date):
+        path = raw_file(self.raw_dir, run_date)
+        if not path.exists():
+            raise FileNotFoundError(f"No raw file for {run_date}: {path}")
+        logger.info("Reading %s...", path)
         try:
-            logger.info("Reading %s...", latest_file)
-            return pd.read_csv(latest_file), date_stamp
+            return pd.read_csv(path)
         except Exception as e:
-            raise RuntimeError(f"Failed to read {latest_file}") from e
+            raise RuntimeError(f"Failed to read {path}") from e
         
     def transform(self, df):
         # Enrich price data with company metadata
@@ -132,34 +117,30 @@ class PriceTransformer:
         except Exception as e:
             raise RuntimeError("Transformation failed") from e
         
-    def save_to_clean(self, df, date_stamp):
+    def save_to_clean(self, df, run_date):
+        path = clean_file(self.clean_dir, run_date)
+        path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            self.clean_dir.mkdir(
-                parents =True,
-                exist_ok = True
-            )
-            filename = f"clean_prices_{date_stamp}.csv"
-            path = self.clean_dir /filename
-
             df.to_csv(path, index=False)
             logger.info("Save %d rows to %s", len(df), path)
         
         except Exception as e:
-            raise RuntimeError("Saved failed") from e
+            raise RuntimeError(f"Failed to save {path}") from e
 
 
-def main() -> int:
+def main(argv = None) -> int:
     setup_logging()
+    run_date = parse_run_date(argv)
     try:
         transformer = PriceTransformer(
             companies=companies, raw_dir="data/raw", clean_dir="data/clean"
         )
-        raw_df, execution_date = transformer.read_raw_csv() # must raise if no file
+        raw_df = transformer.read_raw_csv(run_date) # must raise if no file
         cleaned = transformer.transform(raw_df) # must raise on failure
         if cleaned.empty:
             raise RuntimeError("Transformation produced no rows")
-        transformer.save_to_clean(cleaned, execution_date)
-        logger.info("Clean complete: %d rows for %s", len(cleaned), execution_date)
+        transformer.save_to_clean(cleaned, run_date)
+        logger.info("Clean complete: %d rows for %s", len(cleaned), run_date)
         return 0
     except Exception:
         logger.exception("Clean stage failed")
