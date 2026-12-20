@@ -10,6 +10,26 @@ from config.run_args import parse_run_date
 logger = logging.getLogger("pipeline.clean")
 
 
+SHORT_WINDOW = 7
+LONG_WINDOW = 30
+
+
+def add_moving_averages(df: pd.DataFrame) -> pd.DataFrame:
+    """Add 7 and 30-day moving averages of close_rands for each ticker.
+    
+    A day only egts an average once a full window of history exists; earlier days stay empty (NaN) instead of showing a partial-window value.
+    """
+    df = df.copy()
+    ordered = df.sort_values("trade_date")
+    closes = ordered.groupby("ticker")["close_rands"]
+    df["ma_7_day"] = closes.transform(
+        lambda s: s.rolling(window = SHORT_WINDOW, min_periods = SHORT_WINDOW).mean()
+    )
+    df["ma_30_day"] = closes.transform(
+        lambda s: s.rolling(window = LONG_WINDOW, min_periods = LONG_WINDOW).mean()
+    )
+    return df
+
 class PriceTransformer:
     def __init__(self, companies, raw_dir, clean_dir):
         self.companies = pd.DataFrame(companies)
@@ -95,13 +115,8 @@ class PriceTransformer:
             # Daily Percentage Price Returns
             df["daily_return_pct"] = df.groupby("ticker")["close_rands"].pct_change() * 100
 
-            # Moving Window Averages (min_periods=1 ensures calculation safety during initial timeline days)
-            df["ma_7_day"] = df.groupby("ticker")["close_rands"].transform(
-                lambda x: x.rolling(window=7, min_periods=1).mean()
-            )
-            df["ma_30_day"] = df.groupby("ticker")["close_rands"].transform(
-                lambda x: x.rolling(window=30, min_periods=1).mean()
-            )
+            df = add_moving_averages(df)
+
 
             # Restructure and select exact targeted columns
             target_columns = [
@@ -122,7 +137,7 @@ class PriceTransformer:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             df.to_csv(path, index=False)
-            logger.info("Save %d rows to %s", len(df), path)
+            logger.info("Saved %d rows to %s", len(df), path)
         
         except Exception as e:
             raise RuntimeError(f"Failed to save {path}") from e
