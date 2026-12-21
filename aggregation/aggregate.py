@@ -1,6 +1,6 @@
 import pandas as pd
 import psycopg2
-import psycopg2.extras
+from loading.upsert import upsert_dataframe
 from config.settings import load_database_settings
 import logging
 import sys
@@ -56,34 +56,30 @@ class SectorAggregator:
         ).reset_index()
         return df
     
-
     def load_sector_data(self, df, table_name: str, conflict_columns: list = None):
         if df is None or df.empty:
             raise ValueError(f"No data to load for {table_name}")
-        
-        columns = ", ".join(df.columns)
-        placeholders = ", ".join(["%s"] * len(df.columns))
-        insert_query = f"INSERT INTO {table_name} ({columns}) VALUES ({placeholders})"
-
-        if conflict_columns:
-            conflict_targets = ", ".join(conflict_columns)
-            insert_query += f" ON CONFLICT ({conflict_targets}) DO NOTHING"
-        
-        data_tuples = [
-            tuple(None if pd.isna(v) else v for v in row)
-            for row in df.to_numpy()
-        ]
-
         try:
             logger.info("Loading %s rows into '%s'...", len(df), table_name)
-            psycopg2.extras.execute_batch(
-                self.cursor, insert_query, data_tuples, page_size = 1000
+            result = upsert_dataframe(
+                self.cursor,
+                df,
+                table_name,
+                conflict_columns or (),
             )
             self.conn.commit()
-            logger.info("Database transaction successfully committed!")
+            logger.info(
+                "%s: %d inserted, %d updated, %d unchanged",
+                table_name,
+                result.inserted,
+                result.updated,
+                result.unchanged,
+            )
+            return result
         except Exception as e:
             self.conn.rollback()
             raise RuntimeError(f"Failed to insert data into {table_name}") from e
+    
 
     def close_connection(self):
         if self.conn is None:
