@@ -8,6 +8,8 @@ import sys
 from config.logging_setup import setup_logging
 from config.paths import clean_file, raw_file
 from config.run_args import parse_run_date
+from loading.upsert import upsert_dataframe
+
 
 logger = logging.getLogger("pipeline.load")
 
@@ -61,38 +63,20 @@ class PriceLoader:
                 self.conn.rollback()
             raise ConnectionError("Could not connect to the database") from e
     
-    def load_data(self, df, table_name: str, conflict_columns: list = None):
+    def load_data(self, df, table_name, conflict_columns, keep_existing_columns=()):
         if df is None or df.empty:
             raise ValueError(f"No data to load for {table_name}")
-
-        columns = ", ".join(df.columns)
-        placeholders = ", ".join(["%s"] * len(df.columns))
-
-        # Base query
-        insert_query = f"INSERT INTO {table_name} ({columns}) VALUES ({placeholders})"
-
-        # prevents error during duplication
-        if conflict_columns:
-            conflict_targets = ", ".join(conflict_columns)
-            # does nothing if duplication occures
-            insert_query += f" ON CONFLICT ({conflict_targets}) DO NOTHING"
-
-        # Convert df rows to python tuples
-        data_tuples = [
-            tuple(None if pd.isna(v) else v for v in row)
-            for row in df.to_numpy()
-        ]
-
         try:
-            # insert data
             logger.info("Loading %s rows into '%s'...", len(df), table_name)
-            psycopg2.extras.execute_batch(
-            self.cursor, insert_query, data_tuples, page_size = 1000
+            result = upsert_dataframe(
+                self.cursor, df, table_name, conflict_columns, keep_existing_columns
             )
-
-            # Commit changes to db
             self.conn.commit()
-            logger.info("Database transaction successfully committed!")
+            logger.info(
+                "%s: %d inserted, %d updated, %d unchanged",
+                table_name, result.inserted, result.updated, result.unchanged,
+            )
+            return result
         except Exception as e:
             self.conn.rollback()
             raise RuntimeError(f"Failed to insert data into {table_name}") from e
@@ -124,7 +108,8 @@ def main(argv = None) -> int:
         loader.connect_to_database() # must raise on failure
         logger.info("Loading %d raw and %d clean rows", len(raw_df), len(clean_df))
         loader.load_data(raw_df, "raw.daily_prices", conflict_columns=["ticker", "trade_date"])
-        loader.load_data(clean_df, "analytics.company_daily", conflict_columns=["ticker", "trade_date"])
+        loader.load_data(clean_df, "analytics.company_daily", conflict_columns=["ticker", "trade_date"],
+        keep_existing_columns=["daily_return_pct", " ma_7_day", "ma_30_day"],)
         logger.info("Load complete")
         return 0
     except Exception:
