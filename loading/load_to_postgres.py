@@ -22,6 +22,7 @@ RAW_COLUMN_MAPPING = {
 RAW_COLUMNS = [
     "ticker", "trade_date", "open_cents", "high_cents", "low_cents", "close_cents", "volume", "dividends", "stock_splits"
 ]
+REQUIRED_RAW_COLUMNS = ["open_cents", "high_cents", "low_cents", "close_cents", "volume"]
 
 
 class PriceLoader:
@@ -47,7 +48,13 @@ class PriceLoader:
     
     def read_raw(self, raw_dir, run_date):
         df = self._read_csv(raw_file(raw_dir, run_date)).rename(columns=RAW_COLUMN_MAPPING)
-        return df[RAW_COLUMNS]
+        df = df[RAW_COLUMNS]
+
+        # The table cannot hold rows without prices (e.g a ticker that has not traded yet)
+        incomplete = df[REQUIRED_RAW_COLUMNS].isna().any(axis=1)
+        for row in df.loc[incomplete, ["ticker", "trade_date"]].itertuples(index=False):
+            logger.warning("Skipping incomplete raw row: %s on %s", row.ticker, row.trade_date)
+        return df.loc[~incomplete]
 
     def read_clean(self, clean_dir, run_date):
         return self._read_csv(clean_file(clean_dir, run_date))
