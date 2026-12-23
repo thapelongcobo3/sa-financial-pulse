@@ -6,6 +6,7 @@ import sys
 from config.logging_setup import setup_logging
 from config.paths import raw_file
 from config.run_args import parse_run_date
+from datetime import date
 
 logger = logging.getLogger("pipeline.fetch")
 
@@ -26,7 +27,8 @@ class PriceFetcher:
                 period="3mo",
                 group_by="ticker",
                 auto_adjust=False,
-                actions=True
+                actions=True,
+                progress=False
             )
             return data
 
@@ -76,6 +78,11 @@ def main(argv = None) -> int:
     setup_logging()
     run_date = parse_run_date(argv)
     try:
+        if run_date != date.today():
+            raise ValueError(
+                f"fetch always downloads the latest 3 months, so it cannot run for {run_date}; "
+                "omit --date"
+            )
         fetcher = PriceFetcher(companies, "data/raw")
         raw = fetcher.download_prices() # must raise on failure
         df = fetcher.build_records(raw) # must raise on failure
