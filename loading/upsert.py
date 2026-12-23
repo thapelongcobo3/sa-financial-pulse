@@ -22,13 +22,17 @@ def build_upsert_query(table_name, columns, conflict_columns, keep_existing_colu
     """
     unknown = set(conflict_columns) - set(columns)
     if unknown:
-        raise ValueError(f"COnflict columns not in data: {sorted(unknown)}")
+        raise ValueError(f"Conflict columns not in data: {sorted(unknown)}")
+
+    unknown_keep = set(keep_existing_columns) - set(columns)
+    if unknown_keep:
+        raise ValueError(f"keep_existing_columns not in data: {sorted(unknown_keep)}")
 
     update_columns = [c for c in columns if c not in conflict_columns]
     insert_part = f"INSERT INTO {table_name} AS t ({', '.join(columns)}) VALUES %s"
     conflict_part = f"ON CONFLICT ({', '.join(conflict_columns)})"
     if not update_columns:
-        return f"{insert_part} {conflict_part} DO NOTHING RETURNING (t.xmax = 0)"
+        return f"{insert_part} {conflict_part} DO NOTHING"
 
     new_value = {
         c: f"COALESCE(EXCLUDED.{c}, t.{c})" if c in keep_existing_columns else f"EXCLUDED.{c}"
@@ -56,10 +60,16 @@ def upsert_dataframe(cursor, df, table_name, conflict_columns, keep_existing_col
         )
 
     columns = list(df.columns)
+    has_updates = any(c not in conflict_columns for c in columns)
     query = build_upsert_query(table_name, columns, conflict_columns, keep_existing_columns)
     data = [tuple(None if pd.isna(v) else v for v in row) for row in df.to_numpy()]
 
-    rows = psycopg2.extras.execute_values(cursor, query, data, page_size=1000, fetch=True)
-    inserted = sum(1 for (was_inserted,) in rows if was_inserted)
-    updated = len(rows) - inserted
-    return UpsertResult(inserted, updated, unchanged=len(df) - len(rows))
+    if has_updates:
+         rows = psycopg2.extras.execute_values(cursor, query, data, page_size=1000, fetch=True)
+         inserted = sum(1 for (was_inserted,) in rows if was_inserted)
+         updated = len(rows) - inserted
+         return UpsertResult(inserted, updated, unchanged=len(df) - len(rows))
+
+    psycopg2.extras.execute_values(cursor, query, data, page_size=1000, fetch=False)
+    inserted = max(cursor.rowcount, 0)
+    return UpsertResult(inserted, updated=0, unchanged=len(df) - inserted)

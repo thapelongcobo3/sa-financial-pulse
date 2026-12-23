@@ -116,7 +116,7 @@ def main(argv = None) -> int:
         logger.info("Loading %d raw and %d clean rows", len(raw_df), len(clean_df))
         loader.load_data(raw_df, "raw.daily_prices", conflict_columns=["ticker", "trade_date"])
         loader.load_data(clean_df, "analytics.company_daily", conflict_columns=["ticker", "trade_date"],
-        keep_existing_columns=["daily_return_pct", " ma_7_day", "ma_30_day"],)
+        keep_existing_columns=["daily_return_pct", "ma_7_day", "ma_30_day"],)
         logger.info("Load complete")
         return 0
     except Exception:
