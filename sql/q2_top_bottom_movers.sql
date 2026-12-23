@@ -13,6 +13,7 @@ WITH ranked_movers AS (
         SELECT MAX(trade_date)
         FROM analytics.company_daily
     )
+    AND daily_return_pct IS NOT NULL
 )
 SELECT
     1 AS movement_order,
