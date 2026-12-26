@@ -2,8 +2,8 @@
 import pytest
 
 from config.settings import (
-    DatabaseSettings,
     REQUIRED_DB_ENV_VARS,
+    DatabaseSettings,
     load_database_settings,
 )
 

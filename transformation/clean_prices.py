@@ -1,8 +1,10 @@
-import pandas as pd
-from pathlib import Path
-from config.companies import companies
 import logging
 import sys
+from pathlib import Path
+
+import pandas as pd
+
+from config.companies import companies
 from config.logging_setup import setup_logging
 from config.paths import clean_file, raw_file
 from config.run_args import parse_run_date

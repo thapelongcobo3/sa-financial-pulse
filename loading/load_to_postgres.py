@@ -1,15 +1,15 @@
-import pandas as pd
-from pathlib import Path
-import psycopg2
-import psycopg2.extras
-from config.settings import load_database_settings
 import logging
 import sys
+
+import pandas as pd
+import psycopg2
+import psycopg2.extras
+
 from config.logging_setup import setup_logging
 from config.paths import clean_file, raw_file
 from config.run_args import parse_run_date
+from config.settings import load_database_settings
 from loading.upsert import upsert_dataframe
-
 
 logger = logging.getLogger("pipeline.load")
 

@@ -1,6 +1,7 @@
 import logging
 import sys
 
+
 def setup_logging(level: int = logging.INFO) -> None:
     """Configure console logging for a pipeline stage"""
     logging.basicConfig(

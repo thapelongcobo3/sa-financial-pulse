@@ -1,12 +1,14 @@
-import yfinance as yf
-import pandas as pd
-from config.companies import companies
 import logging
 import sys
+from datetime import date
+
+import pandas as pd
+import yfinance as yf
+
+from config.companies import companies
 from config.logging_setup import setup_logging
 from config.paths import raw_file
 from config.run_args import parse_run_date
-from datetime import date
 
 logger = logging.getLogger("pipeline.fetch")
 
