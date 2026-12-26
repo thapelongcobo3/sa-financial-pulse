@@ -4,7 +4,6 @@ import pytest
 from transformation.clean_prices import add_moving_averages
 
 
-
 def make_prices(n_days, ticker="AAA", start=1.0):
     return pd.DataFrame({
         "ticker": ticker,

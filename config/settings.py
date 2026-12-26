@@ -3,8 +3,6 @@ from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
-
-
 # Required database env variables
 REQUIRED_DB_ENV_VARS = (
     "DB_HOST",

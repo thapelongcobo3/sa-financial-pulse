@@ -1,3 +1,5 @@
+![CI](https://github.com/thapelongcobo3/sa-financial-pulse/actions/workflows/ci.yml/badge.svg)
+
 # 📈 SA Financial Pulse
 
 Built while learning the foundations of Data Engineering using Python, pandas and PostgreSQL.
@@ -83,8 +85,9 @@ This project answers the following questions directly from PostgreSQL:
 - Object-Oriented Programming
 - pandas
 - pathlib
-- psycopg2
+- psycopg2-binary
 - python-dotenv
+- pytest & ruff (CI)
 
 ### PostgreSQL
 
@@ -97,7 +100,7 @@ This project answers the following questions directly from PostgreSQL:
 
 ### Other Tools
 
-- Git & GitHub
+- Git & GitHub (GitHub Actions CI)
 - Linux CLI
 - VS Code
 
@@ -107,44 +110,60 @@ This project answers the following questions directly from PostgreSQL:
 
 ```
 sa-financial-pulse/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── aggregation/
 │   ├── __init__.py
 │   └── aggregate.py
-│
 ├── config/
-│   └── companies.py
-│
+│   ├── __init__.py
+│   ├── companies.py
+│   ├── logging_setup.py
+│   ├── paths.py
+│   ├── run_args.py
+│   └── settings.py
 ├── data/
 │   ├── clean/
 │   └── raw/
-│
 ├── docs/
 │   ├── architecture.md
 │   ├── postgresql_setup_guide.md
 │   └── requirements.md
-│
 ├── ingestion/
 │   ├── __init__.py
 │   └── fetch_prices.py
-│
 ├── loading/
 │   ├── __init__.py
-│   └── load_to_postgres.py
-│
+│   ├── load_to_postgres.py
+│   └── upsert.py
 ├── sql/
+│   ├── checks/
+│   │   └── moving_average_consistency.sql
+│   ├── maintenance/
+│   │   ├── 2026-12-20_null_partial_moving_averages.sql
+│   │   └── 2026-12-23_recompute_moving_averages.sql
 │   ├── q1_sector_performance.sql
 │   ├── q2_top_bottom_movers.sql
 │   ├── q3_volume_leaders.sql
 │   ├── q4_sector_volatility.sql
 │   └── q5_company_trend.sql
-│
+├── tests/
+│   ├── test_companies.py
+│   ├── test_exit_codes.py
+│   ├── test_load_validation.py
+│   ├── test_moving_averages.py
+│   ├── test_run_date.py
+│   ├── test_settings.py
+│   └── test_upsert.py
 ├── transformation/
 │   ├── __init__.py
 │   └── clean_prices.py
-│
 ├── .env.example
 ├── .gitignore
 ├── README.md
+├── requirements-dev.txt
+├── requirements.txt
 └── setup_db.sql
 ```
 
@@ -158,7 +177,7 @@ The `docs/` folder contains:
 
 - **requirements.md** - the original project requirements, business questions and database schema.
 - **architecture.md** - explains how the pipeline works, why each script has a single responsibility, and how data flows through the project.
-- **postgresql_setup_guide.md** - a step-by-step guide (with all problems you might come across and how to solvw them) for setting up PostgreSQL from the terminal, especially if you're coming from SQLite like me.
+- **postgresql_setup_guide.md** - a step-by-step guide (with all problems you might come across and how to solve them) for setting up PostgreSQL from the terminal, especially if you're coming from SQLite like me.
 
 ---
 
@@ -197,16 +216,25 @@ git clone https://github.com/thapelongcobo3/sa-financial-pulse.git
 cd sa-financial-pulse
 ```
 
-Run each stage of the pipeline from the project root.
+Run each stage of the pipeline from the project root (pass --date YYYY-MM-DD where supported to target a specific run date; fetch_prices.py only accepts today's date):
 
 ```bash
 python3 -m ingestion.fetch_prices
 
-python3 -m transformation.clean_prices
+python3 -m transformation.clean_prices --date 2026-12-23
 
-python3 -m loading.load_to_postgres
+python3 -m loading.load_to_postgres --date 2026-12-23
 
 python3 -m aggregation.aggregate
+```
+
+---
+
+## Running Tests and Lint
+
+```bash
+ruff check .
+pytest -v
 ```
 
 ---
@@ -231,6 +259,17 @@ Available reports:
 - `q3_volume_leaders.sql`
 - `q4_sector_volatility.sql`
 - `q5_company_trend.sql`
+
+---
+
+## Known Limitations (v1)
+
+- **Historical gap:** Missing July–September 2026 history is deferred to v2 backfill.
+- **Full-table aggregation:** `aggregation.aggregate` currently recomputes sector rollups rather than running incrementally.
+- **No trading-calendar / freshness alert:** Missed trading days (such as 22 Dec) aren't flagged automatically.
+- **Unadjusted prices:** `auto_adjust=False` is kept as-is, so ex-dividend drops appear in raw return calculations.
+- **Driver warning:** `pandas.read_sql` with `psycopg2` emits a non-blocking SQLAlchemy warning until migrated in v2.
+
 
 ---
 

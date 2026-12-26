@@ -1,4 +1,5 @@
 from datetime import date
+
 from config.paths import raw_file
 from loading.load_to_postgres import PriceLoader
 

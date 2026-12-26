@@ -1,10 +1,12 @@
-import pandas as pd
-import psycopg2
-from loading.upsert import upsert_dataframe
-from config.settings import load_database_settings
 import logging
 import sys
+
+import pandas as pd
+import psycopg2
+
 from config.logging_setup import setup_logging
+from config.settings import load_database_settings
+from loading.upsert import upsert_dataframe
 
 logger = logging.getLogger("pipeline.aggregate")
 
@@ -56,7 +58,7 @@ class SectorAggregator:
         ).reset_index()
         return df
     
-    def load_sector_data(self, df, table_name: str, conflict_columns: list = None):
+    def load_sector_data(self, df, table_name: str, conflict_columns: list | None = None):
         if df is None or df.empty:
             raise ValueError(f"No data to load for {table_name}")
         try:

@@ -1,5 +1,7 @@
 import pytest
+
 from ingestion import fetch_prices
+
 
 def test_fetch_main_returns_1_when_download_fails(monkeypatch):
     def boom(self):
