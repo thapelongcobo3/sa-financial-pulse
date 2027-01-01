@@ -16,3 +16,7 @@ data/clean/*.csv
 # OS / editor junk
 .DS_Store
 .vscode/
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
